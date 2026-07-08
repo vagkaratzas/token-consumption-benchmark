@@ -19,11 +19,12 @@ RESULTS = REPO / "results" / "results.json"
 OUT = REPO / "REPORT.md"
 
 # code-read input | command input | prose output | code output (+ stacked)
-SCEN = ["baseline", "serena", "graphify", "codegraph", "rtk",
-        "caveman", "ponytail", "stacked"]
-# tools shown in the primary (comprehension) tables; ponytail is ~0 there and
-# gets its own code-generation section instead.
-SCEN_MAIN = ["baseline", "serena", "graphify", "codegraph", "rtk", "caveman", "stacked"]
+SCEN = ["baseline", "serena", "graphify", "codegraph", "archex", "rtk", "pare",
+        "caveman", "ponytail", "lazycat", "stacked", "stacked_pare"]
+# tools shown in the primary (comprehension) tables; ponytail/lazycat are ~0
+# there and get their own code-generation section instead.
+SCEN_MAIN = ["baseline", "serena", "graphify", "codegraph", "archex", "rtk",
+             "pare", "caveman", "stacked", "stacked_pare"]
 CATS = {"A": "Navigation", "B": "Commands", "C": "Explanation"}
 
 
@@ -64,19 +65,20 @@ def main() -> int:
     add = L.append
 
     # ===================================================================== intro
-    add("# Do code-context tools actually cut agent tokens? A 6-tool benchmark\n")
-    add("**serena vs graphify vs CodeGraph vs rtk vs caveman vs Ponytail vs a no-tool "
-        "baseline** — measured on a real codebase with the real tools.\n")
+    add("# Do code-context tools actually cut agent tokens? A 9-tool benchmark\n")
+    add("**serena vs graphify vs CodeGraph vs archex vs rtk vs Pare vs caveman vs Ponytail "
+        "vs lazy-cat vs a no-tool baseline** — measured on a real codebase with the real "
+        "tools.\n")
     add(f"_Generated {meta['date']} · tokenizer: {meta['tokenizer']} · "
-        f"6 tools (+ a stacked combo) vs a no-tool baseline · "
+        f"9 tools (+ two stacked combos) vs a no-tool baseline · "
         f"{len(orig)} comprehension tasks + {len(codegen)} code-gen task · "
-        "5 tools run for real, 1 (Ponytail) modeled._\n")
+        "7 tools run for real, 2 (Ponytail, lazy-cat) modeled._\n")
 
     add("## TL;DR\n")
-    add("Six tools claim to cut the tokens an AI coding agent burns. They attack "
+    add("Nine tools claim to cut the tokens an AI coding agent burns. They attack "
         "**different layers** of the bill, so we measured each on the layer it actually "
         f"targets, across an {len(orig)}-task comprehension suite over a ~30-file Python app "
-        "(plus a code-generation task for the one tool that needs it). Totals across the "
+        "(plus a code-generation task for the two tools that need it). Totals across the "
         "comprehension suite (input context + generated output), vs the no-tool baseline:\n")
     add("| Tool | Layer it targets | Total tokens | Δ vs baseline |")
     add("|------|------------------|-------------:|:-------------:|")
@@ -85,26 +87,36 @@ def main() -> int:
         "serena": "**serena**",
         "graphify": "**graphify**",
         "codegraph": "**CodeGraph**",
+        "archex": "**archex**",
         "rtk": "**rtk**",
+        "pare": "**Pare**",
         "caveman": "**caveman**",
         "ponytail": "**Ponytail**",
+        "lazycat": "**lazy-cat**",
         "stacked": "**stacked** (serena + rtk + caveman)",
+        "stacked_pare": "**stacked-pare** (serena + Pare + caveman)",
     }
     whatred = {
         "baseline": "—",
         "serena": "code-read **input** (LSP symbols)",
         "graphify": "code-read **input** (code graph)",
         "codegraph": "code-read **input** (indexed graph)",
+        "archex": "code-read **input** (retrieval bundles)",
         "rtk": "command-output **input**",
+        "pare": "command-output **input** (structured MCP)",
         "caveman": "generated **prose output**",
         "ponytail": "generated **code output**",
+        "lazycat": "generated **code output**",
         "stacked": "three layers at once",
+        "stacked_pare": "three layers at once (Pare variant)",
     }
     for s in SCEN_MAIN:
         d = pct(agg[s]["total"], base_total)
         add(f"| {names[s]} | {whatred[s]} | {agg[s]['total']:,} | "
             f"{'—' if s == 'baseline' else fmt(d)} |")
     add(f"| {names['ponytail']} | {whatred['ponytail']} | n/a here | "
+        "0% (no code generated) |")
+    add(f"| {names['lazycat']} | {whatred['lazycat']} | n/a here | "
         "0% (no code generated) |")
     add("")
     add("**Headline:** a semantic code-retrieval tool is by far the biggest single lever — "
@@ -113,17 +125,25 @@ def main() -> int:
         f"**{fmt(pct(agg['codegraph']['total'], base_total))}** in aggregate. The three "
         "*overlap* (all shrink code-read input — pick one), but they split the wins by "
         "question type: serena on broad comprehension, graphify on call-path tracing, "
-        f"CodeGraph on pinpoint caller lookups. rtk (**{fmt(pct(agg['rtk']['total'], base_total))}** "
+        "CodeGraph on pinpoint caller lookups. The newest code-read entrant, **archex** "
+        f"(**{fmt(pct(agg['archex']['total'], base_total))}**), *loses* on this small repo: its "
+        "retrieval bundles carry a fixed overhead (file tree + multi-chunk context) built for "
+        "large codebases, and here that overhead exceeds simply reading the files. "
+        f"rtk (**{fmt(pct(agg['rtk']['total'], base_total))}** "
         f"overall) and caveman (**{fmt(pct(agg['caveman']['total'], base_total))}**) look small "
         "in aggregate **only because they target narrow slices** — but they're nearly free and "
         f"stack cleanly: serena + rtk + caveman hits **{fmt(pct(agg['stacked']['total'], base_total))}**. "
-        "**Ponytail** is invisible on this suite (it cuts *generated code*, which comprehension "
-        "tasks don't produce) but trimmed a verbose implementation by **~40% in our illustration** "
-        "(authoring-dependent — see the code-generation section). Tools are complementary, not "
-        "competing — except the three code-read tools, which are mutually redundant.\n")
+        "**Pare**, the structured-command newcomer, posts the single best command result "
+        "(the test run, −72%) but *adds* tokens on listings/greps, so rtk keeps the layer "
+        "overall. **Ponytail** and **lazy-cat** are invisible on this suite (they cut "
+        "*generated code*, which comprehension tasks don't produce); on the code-gen task "
+        "Ponytail and lazy-cat each trimmed a verbose implementation by **~40\u201345%** in our "
+        "illustration (authoring-dependent — see the code-generation section). Tools are "
+        "complementary, not competing — except within a layer, where they're mutually "
+        "redundant.\n")
 
     # ===================================================================== tools
-    add("## The six tools (and the four layers)\n")
+    add("## The nine tools (and the four layers)\n")
     add("Token cost splits into four layers; a different tool owns each. The first two are "
         "*input* (what enters context); the last two are *output* (what the model writes back).\n")
     add("| Tool | Type | Layer | How we ran it |")
@@ -137,21 +157,30 @@ def main() -> int:
     add("| **CodeGraph** ([colbymchenry/codegraph](https://github.com/colbymchenry/codegraph)) | "
         "CLI + indexed graph (SQLite) | input: code | Indexed once with `codegraph init`, then "
         "`node` / `callers` / `impact` / `explore`. |")
+    add("| **archex** ([Mathews-Tom/archex](https://github.com/Mathews-Tom/archex)) | "
+        "CLI + local retrieval index (BM25F, tree-sitter) | input: code | Indexed once with "
+        "`archex index`, then `query --budget --format markdown` / `symbol`. |")
     add("| **rtk** ([rtk-ai/rtk](https://github.com/rtk-ai/rtk)) | Rust CLI proxy | "
         "input: command output | Ran commands through `rtk read` / `rtk grep` / `rtk test` / "
         "`rtk find`. |")
+    add("| **Pare** ([Dave-London/Pare](https://github.com/Dave-London/Pare)) | MCP servers "
+        "wrapping dev tools | input: command output | Drove `@paretools/python` (pytest) and "
+        "`@paretools/search` (ripgrep/fd) over a stdio client instead of raw commands. |")
     add("| **caveman** ([juliusbrussee/caveman](https://github.com/juliusbrussee/caveman)) | "
         "output-style compressor | output: prose | Compressed each answer with caveman's real "
         "compressor (its prompt + the `claude` CLI). |")
     add("| **Ponytail** ([DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail)) | "
         "behavioural plugin (rules) | output: code | Applied its real \"lazy senior dev\" rule "
         "text to a fixed verbose implementation via the `claude` CLI (modeled — no headless CLI). |")
+    add("| **lazy-cat** ([albertobarnabo/lazy-cat](https://github.com/albertobarnabo/lazy-cat)) | "
+        "behavioural skill (rules) | output: code | Applied its real \"think-twice\" + "
+        "\"surgical\" rule texts the same way, with the identical prompt framing (modeled). |")
     add("")
-    add("The key insight: **serena / graphify / CodeGraph / rtk shrink what goes *into* the "
-        "context; caveman and Ponytail shrink what the model writes *out* — caveman for prose, "
-        "Ponytail for code.** Comparing them fairly means splitting every task's cost into an "
-        "input component and an output component, and letting each tool change only the component "
-        "it targets.\n")
+    add("The key insight: **serena / graphify / CodeGraph / archex / rtk / Pare shrink what goes "
+        "*into* the context; caveman, Ponytail and lazy-cat shrink what the model writes *out* — "
+        "caveman for prose, Ponytail/lazy-cat for code.** Comparing them fairly means splitting "
+        "every task's cost into an input component and an output component, and letting each "
+        "tool change only the component it targets.\n")
 
     # ============================================================== methodology
     add("## Methodology\n")
@@ -166,8 +195,10 @@ def main() -> int:
         f"`{meta['tokenizer']}`, applied identically to every scenario — absolute counts are "
         "tokenizer-dependent, but the *ratios* we report are robust.\n")
     add("**What \"run for real\" means per tool:**\n")
-    add("- **serena, graphify, CodeGraph, rtk** — installed and executed; we count their actual "
-        "output. Fully deterministic.\n")
+    add("- **serena, graphify, CodeGraph, archex, rtk, Pare** — installed and executed; we "
+        "count their actual output. Fully deterministic. Pare runs as MCP servers (like "
+        "serena) driven over a stdio client; it replaces *commands only* (pytest/rg/fd), so "
+        "baseline file reads are kept in its scenario.\n")
     add("- **caveman** — its mechanism *is* an LLM, so we ran the real compressor via the "
         "`claude` CLI and committed the outputs as fixtures (`benchmark/fixtures/caveman/`); the "
         "measurement reproduces without re-invoking a model.\n")
@@ -178,13 +209,19 @@ def main() -> int:
         "(`benchmark/fixtures/ponytail/`). This is a comparison of two non-equivalent solutions "
         "(verbose vs. minimal) — softer than the deterministic cells — so we keep it out of the "
         "headline aggregate and flag it as illustrative.\n")
+    add("- **lazy-cat** — the same treatment as Ponytail: its real \"think-twice\" + "
+        "\"surgical\" SKILL texts (vendored at `benchmark/fixtures/lazycat/`) are applied to "
+        "the *identical* verbose baseline with the *identical* prompt framing, so the "
+        "Ponytail-vs-lazy-cat comparison is apples-to-apples even though both are modeled.\n")
     gb = meta["one_time_costs"]["graphify_graph_bytes"]
     cgb = meta["one_time_costs"]["codegraph_index_bytes"]
+    axb = meta["one_time_costs"].get("archex_index_bytes", 0)
     add(f"**One-time costs (not counted as context tokens):** graphify builds a graph once "
-        f"(`graph.json`, {gb // 1024} KB) and CodeGraph an SQLite index once "
-        f"(`.codegraph/`, {cgb // 1024} KB) — neither is ingested; only query results enter "
-        "context. serena indexes via its language server once at startup. rtk, caveman and "
-        "Ponytail need no build.\n")
+        f"(`graph.json`, {gb // 1024} KB), CodeGraph an SQLite index once "
+        f"(`.codegraph/`, {cgb // 1024} KB), and archex a local index once "
+        f"(`.archex/`, {axb // 1024} KB) — none is ingested; only query results enter "
+        "context. serena indexes via its language server once at startup. rtk, Pare, caveman, "
+        "Ponytail and lazy-cat need no build.\n")
 
     # ================================================================= codebase
     add("## The codebase & tasks\n")
@@ -211,14 +248,18 @@ def main() -> int:
             f"{agg[s]['total']:,} | {d} |")
     add(f"| Ponytail | {agg['ponytail']['input']:,} | {agg['ponytail']['output']:,} | "
         f"{agg['ponytail']['total']:,} | {fmt(pct(agg['ponytail']['total'], base_total))} |")
+    add(f"| lazy-cat | {agg['lazycat']['input']:,} | {agg['lazycat']['output']:,} | "
+        f"{agg['lazycat']['total']:,} | {fmt(pct(agg['lazycat']['total'], base_total))} |")
     add("")
     add(f"Where the savings come from — **code-read input** dropped "
         f"{fmt(pct(agg['serena']['input'], base_in))} (serena) / "
         f"{fmt(pct(agg['graphify']['input'], base_in))} (graphify) / "
-        f"{fmt(pct(agg['codegraph']['input'], base_in))} (CodeGraph); **command input** "
-        f"{fmt(pct(agg['rtk']['input'], base_in))} (rtk); **prose output** "
-        f"{fmt(pct(agg['caveman']['output'], base_out))} (caveman). Ponytail is flat here "
-        "(no code to minimise). Input is ~"
+        f"{fmt(pct(agg['codegraph']['input'], base_in))} (CodeGraph), while archex *added* "
+        f"{fmt(pct(agg['archex']['input'], base_in))} (bundle overhead on a small repo); "
+        f"**command input** {fmt(pct(agg['rtk']['input'], base_in))} (rtk) vs "
+        f"{fmt(pct(agg['pare']['input'], base_in))} (Pare — one big win, two small losses); "
+        f"**prose output** {fmt(pct(agg['caveman']['output'], base_out))} (caveman). "
+        "Ponytail and lazy-cat are flat here (no code to minimise). Input is ~"
         f"{round(base_in / base_total * 100)}% of the baseline bill on this suite, which is why "
         "the code-read tools dominate.\n")
 
@@ -233,24 +274,26 @@ def main() -> int:
         row = " | ".join(fmt(pct(cat[ca][s], cat[ca]["baseline"])) for ca in CATS)
         add(f"| {s} | {row} |")
     add("")
-    add("The real story: **navigation (A) → the code-read tools split it** (serena best at "
-        "listing a class's members, CodeGraph best at callers, graphify best at call paths); "
-        "**explanation (C) → serena/graphify**; **commands (B) → rtk**; everything else is ~0 "
-        "for the tool outside its niche.\n")
+    add("The real story: **navigation (A) → the established code-read tools split it** (serena "
+        "best at listing a class's members, CodeGraph best at callers, graphify best at call "
+        "paths — archex trails all three here); **explanation (C) → serena/graphify**; "
+        "**commands (B) → rtk overall, Pare on the test run**; everything else is ~0 for the "
+        "tool outside its niche.\n")
 
     add("### Per task (total tokens; Δ% vs baseline)\n")
-    add("| Task | Baseline | serena | graphify | CodeGraph | rtk | caveman | stacked |")
-    add("|------|---------:|:------:|:--------:|:---------:|:---:|:-------:|:-------:|")
+    add("| Task | Baseline | serena | graphify | CodeGraph | archex | rtk | Pare | caveman | stacked |")
+    add("|------|---------:|:------:|:--------:|:---------:|:------:|:---:|:----:|:-------:|:-------:|")
     for t in orig:
         sc = t["scenarios"]
         bt = sc["baseline"]["total"]
         cells = " | ".join(fmt(sc[s]["delta_pct"]) for s in
-                           ["serena", "graphify", "codegraph", "rtk", "caveman", "stacked"])
+                           ["serena", "graphify", "codegraph", "archex", "rtk", "pare",
+                            "caveman", "stacked"])
         add(f"| {t['id']} {t['title']} | {bt:,} | {cells} |")
     add("")
 
     # ============================================================ code-gen section
-    add("## Results — code generation (Ponytail's home turf)\n")
+    add("## Results — code generation (Ponytail's and lazy-cat's home turf)\n")
     cg = codegen[0]
     cgs = cg["scenarios"]
     cg_base = cgs["baseline"]
@@ -258,7 +301,7 @@ def main() -> int:
         f"The baseline is a representative verbose implementation ({cg['reference_answer_tokens']} "
         "output tokens) — the kind a default agent emits: an unrequested `is_overdue` property, "
         "an overdue-query helper threaded through service + repo, defensive parsing, and a "
-        "multi-assert test. Two output tools then act on that fixed artifact:\n")
+        "multi-assert test. Three output tools then act on that fixed artifact:\n")
     add("| Scenario | Input | Output | Total | Δ total | What changed |")
     add("|----------|------:|-------:|------:|:-------:|--------------|")
     cg_rows = [
@@ -266,8 +309,10 @@ def main() -> int:
         ("serena", "code-read input only", "output unchanged"),
         ("graphify", "code-read input only", "output unchanged"),
         ("codegraph", "code-read input only", "output unchanged"),
+        ("archex", "code-read input only", "output unchanged (bundle overhead)"),
         ("caveman", "prose compressor on code", "keeps code blocks ~verbatim"),
         ("ponytail", "YAGNI-minimised code", "drops unrequested scope"),
+        ("lazycat", "surgical-minimised code", "drops unrequested scope"),
         ("stacked", "serena input + Ponytail output", "both layers"),
     ]
     for s, _desc, note in cg_rows:
@@ -276,16 +321,21 @@ def main() -> int:
         add(f"| {s} | {c['input']:,} | {c['output']:,} | {c['total']:,} | {d} | {note} |")
     add("")
     pony_out_delta = pct(cg["ponytail_answer_tokens"], cg["reference_answer_tokens"])
+    lazy_out_delta = pct(cg.get("lazycat_answer_tokens", cg["reference_answer_tokens"]),
+                         cg["reference_answer_tokens"])
     cave_out_delta = pct(cg["caveman_answer_tokens"], cg["reference_answer_tokens"])
     add(f"On the **output component alone**, Ponytail cut the implementation "
         f"**{cg['reference_answer_tokens']} → {cg['ponytail_answer_tokens']} tokens "
         f"({fmt(pony_out_delta)})** by deleting the speculative helpers and derived property the "
-        f"feature never asked for; **caveman barely moved it ({fmt(cave_out_delta)})** because it "
-        "compresses prose and leaves code blocks intact. That is the mirror image of the "
-        "comprehension suite, where caveman helps and Ponytail doesn't — they own different "
-        "*output* layers (prose vs. code). The code-read tools still help on the *input* side of "
-        "a codegen task, so the best stack here is a code-read tool **+ Ponytail** "
-        f"(**{fmt(cgs['stacked']['delta_pct'])}**).\n")
+        f"feature never asked for; **lazy-cat**, given the identical prompt framing, cut it to "
+        f"**{cg.get('lazycat_answer_tokens', '?')} tokens ({fmt(lazy_out_delta)})**. The gap "
+        "between the two is single-sample LLM noise, not signal — treat them as equivalent on "
+        f"this artifact. **caveman barely moved it ({fmt(cave_out_delta)})** "
+        "because it compresses prose and leaves code blocks intact. That is the mirror image of "
+        "the comprehension suite, where caveman helps and the code-minimisers don't — they own "
+        "different *output* layers (prose vs. code). The code-read tools still help on the "
+        "*input* side of a codegen task, so the best stack here is a code-read tool "
+        f"**+ Ponytail** (**{fmt(cgs['stacked']['delta_pct'])}**).\n")
     add("> ⚠️ **This number is illustrative, not a clean measurement.** Both sides are choices we "
         "made: we *authored* the verbose baseline to contain typical scope creep, and the size of "
         "Ponytail's cut depends on how much removable scope we assumed and how the rule prompt is "
@@ -318,21 +368,39 @@ def main() -> int:
         "code so the agent doesn't re-read — and our \"one retrieval per task\" rule doesn't "
         "credit the follow-up reads it saves. On targeted lookups (`node`/`callers`/`impact`) "
         "it's right there with the others.\n")
-    add("4. **rtk is a command-output specialist.** It does ~nothing on code-comprehension "
-        f"({fmt(pct(cat['A']['rtk'], cat['A']['baseline']))} on navigation) but owns command "
-        f"output: **{fmt(pct(cat['B']['rtk'], cat['B']['baseline']))} on the command category** "
-        "(−65% on the test run, −38% on the structure listing). Its wins scale with output "
-        "*verbosity* — our small green codebase has short command output, so this is a **lower "
-        "bound**; rtk's own 60–90% figures assume noisy build logs and failing test dumps.\n")
-    add("5. **caveman and Ponytail are mirror-image output tools.** caveman compresses *prose* "
-        f"(~{abs(round(pct(agg['caveman']['output'], base_out)))}% on answers, and it can even "
-        "*add* tokens on terse/list output by wrapping items in markdown). Ponytail minimises "
-        "*code* (**~40% in our illustration**, authoring-dependent — see the caveat in the "
-        "code-generation section) and is invisible on prose. Each is useless in the other's "
-        "lane — route by whether the output is prose or code.\n")
-    add("6. **The layers are additive.** Because each tool reduces a different component, stacking "
+    add("4. **archex shows that 'newer' isn't 'leaner' — retrieval bundles have a floor.** "
+        f"archex aggregates **{fmt(pct(agg['archex']['total'], base_total))}** on this suite "
+        "because every bundle ships a file tree plus several ranked source chunks — machinery "
+        "built to pay off on repos too big to read, not a ~30-file app. Its best cells (A1 "
+        f"{fmt([t for t in orig if t['id']=='A1'][0]['scenarios']['archex']['delta_pct'])} via "
+        f"`symbol`, C1 {fmt([t for t in orig if t['id']=='C1'][0]['scenarios']['archex']['delta_pct'])}) "
+        "are still behind serena/graphify. On a monorepo the calculus may flip; here it never "
+        "does.\n")
+    add("5. **rtk keeps the command layer; Pare wins one event convincingly.** rtk does "
+        f"~nothing on code-comprehension ({fmt(pct(cat['A']['rtk'], cat['A']['baseline']))} on "
+        f"navigation) but owns command output: **{fmt(pct(cat['B']['rtk'], cat['B']['baseline']))} "
+        "on the command category** (−65% on the test run, −38% on the structure listing). "
+        "Pare's structured `pytest` posts the single best command cell (**−72%** on the test "
+        "run — `pytest: 13 passed`, 5 tokens) but its `find`/`search` return *more* tokens "
+        "than terse Unix output on a clean repo "
+        f"(B2 {fmt([t for t in orig if t['id']=='B2'][0]['scenarios']['pare']['delta_pct'])}, "
+        f"B3 {fmt([t for t in orig if t['id']=='B3'][0]['scenarios']['pare']['delta_pct'])}), so "
+        f"it nets **{fmt(pct(cat['B']['pare'], cat['B']['baseline']))}** on the category. Both "
+        "tools' wins scale with output *verbosity* — a clean green repo is a lower bound for "
+        "both; on failing test dumps Pare's structured summary and rtk's filtering would both "
+        "widen.\n")
+    add("6. **caveman and the code-minimisers are mirror-image output tools.** caveman "
+        f"compresses *prose* (~{abs(round(pct(agg['caveman']['output'], base_out)))}% on "
+        "answers, and it can even *add* tokens on terse/list output by wrapping items in "
+        "markdown). Ponytail and lazy-cat minimise *code* (**~40–45%** in our illustration, "
+        "authoring-dependent — see the caveat in the code-generation section) and are invisible "
+        "on prose. Given the identical framing they landed within noise of each other on the "
+        "same artifact — pick either; Ponytail adds intensity levels and explicit "
+        "don't-simplify guardrails. Route by whether the output is prose or code.\n")
+    add("7. **The layers are additive.** Because each tool reduces a different component, stacking "
         f"one per layer beats any single tool: serena + rtk + caveman = "
-        f"**{fmt(pct(agg['stacked']['total'], base_total))}** on comprehension; a code-read tool "
+        f"**{fmt(pct(agg['stacked']['total'], base_total))}** on comprehension (the Pare variant "
+        f"lands at {fmt(pct(agg['stacked_pare']['total'], base_total))}); a code-read tool "
         f"+ Ponytail ≈ **{fmt(cgs['stacked']['delta_pct'])}** on code generation (the code-read "
         "half is measured; the Ponytail half is the illustrative cut above) — with no "
         "double-counting.\n")
@@ -344,21 +412,28 @@ def main() -> int:
         "combining one-per-layer is strictly additive:\n")
     add("- 🥇 **Comprehension / navigation work:** *(serena **or** graphify **or** CodeGraph)* + "
         f"**rtk** + **caveman**. Best measured result (**{fmt(pct(agg['stacked']['total'], base_total))}**). "
-        "Each owns a distinct slice; rtk and caveman cost ~zero to add.\n")
+        "Each owns a distinct slice; rtk and caveman cost ~zero to add. Swapping rtk for Pare "
+        f"lands at {fmt(pct(agg['stacked_pare']['total'], base_total))} — worse here, though "
+        "Pare wins if your loop is dominated by test runs.\n")
     add("- 🥇 **Code-generation work:** *(a code-read tool)* + **Ponytail** "
         f"(≈**{fmt(cgs['stacked']['delta_pct'])}** on the codegen task, with Ponytail's share "
-        "illustrative) — swap caveman→Ponytail because the output is code, not prose.\n")
+        "illustrative) — swap caveman→Ponytail because the output is code, not prose. lazy-cat "
+        "performed equivalently on the identical artifact; Ponytail keeps the recommendation "
+        "for its intensity levels and don't-simplify guardrails, not its token score.\n")
     add("- 🥈 **Just one tool? Pick a code-retrieval one** (serena / graphify / CodeGraph) — it "
         f"alone gets you ~{abs(round(pct(agg['serena']['total'], base_total)))}% and is the only "
         "lever that moves the dominant (code-reading) cost.\n")
-    add("- **Choosing among the three code-read tools:** graphify for *navigation* (impact, call "
+    add("- **Choosing among the code-read tools:** graphify for *navigation* (impact, call "
         "paths, 'who calls X'); serena for *broad reading + editing* (it also does semantic "
         "edits/renames the graph tools can't); CodeGraph for a *batteries-included single binary* "
-        "that returns source inline (fewer follow-up reads). They're read-mostly; graphify/"
-        "CodeGraph need a rebuild on code change, serena needs a language server.\n")
+        "that returns source inline (fewer follow-up reads). archex only makes sense on repos "
+        "big enough that its bundle overhead amortises — measure before adopting. They're "
+        "read-mostly; graphify/CodeGraph/archex need a rebuild on code change, serena needs a "
+        "language server.\n")
     add("**What to avoid:**\n")
-    add("- ❌ **Don't run more than one code-read tool** (serena / graphify / CodeGraph) — they "
-        "reduce the same component, so you pay N integrations for one benefit. Pick one.\n")
+    add("- ❌ **Don't run more than one code-read tool** (serena / graphify / CodeGraph / "
+        "archex) — they reduce the same component, so you pay N integrations for one benefit. "
+        "Pick one.\n")
     add("- ❌ **Don't reach for rtk to fix comprehension cost** — it's ~0% there. Add it *for* "
         "command-heavy loops (tests, builds, git, greps).\n")
     add("- ❌ **Don't expect caveman to shrink code, or Ponytail to shrink prose** — each is ~0% "
@@ -397,31 +472,44 @@ def main() -> int:
         "# 2. Install the tools\n"
         "uv tool install graphifyy\n"
         "uv tool install --python 3.13 serena-agent\n"
+        "uv tool install archex && archex init && archex index\n"
         "npm i -g @colbymchenry/codegraph\n"
+        "brew install fd ripgrep   # Pare's search server shells out to fd/rg\n"
+        "#   Pare's MCP servers (@paretools/python, @paretools/search) start via npx -y.\n"
         "curl -fsSL https://raw.githubusercontent.com/rtk-ai/rtk/refs/heads/master/install.sh | sh\n"
         "curl -fsSL https://raw.githubusercontent.com/JuliusBrussee/caveman/main/install.sh | bash\n"
-        "#   Ponytail is a behavioural plugin; its rule text is vendored at\n"
-        "#   benchmark/fixtures/ponytail/rules.md (from DietrichGebert/ponytail).\n\n"
+        "#   Ponytail and lazy-cat are behavioural plugins; their rule texts are vendored at\n"
+        "#   benchmark/fixtures/ponytail/rules.md and benchmark/fixtures/lazycat/*.md.\n\n"
         "# 3. Run + report\n"
         "PATH=\"$HOME/.local/bin:$PATH\" .venv/bin/python -m benchmark.run_benchmark\n"
         ".venv/bin/python -m benchmark.make_report\n"
         "```\n")
     add("Results are written to `results/results.json` and `results/results.csv`; this report is "
-        "regenerated from them. caveman/Ponytail outputs reuse committed fixtures unless you pass "
-        "`--regenerate-caveman` / `--regenerate-ponytail` (requires the `claude` CLI).\n")
+        "regenerated from them. caveman/Ponytail/lazy-cat outputs reuse committed fixtures unless "
+        "you pass `--regenerate-caveman` / `--regenerate-ponytail` / `--regenerate-lazycat` "
+        "(requires the `claude` CLI).\n")
 
     # ============================================================ limitations
     add("## Limitations (read before believing the numbers)\n")
     add("- **Modeled, not metered.** Token usage is computed from the *real artifacts each tool "
         "produces*, not metered from a live LLM session. Real agents add reasoning, retries, and "
         "non-determinism; exact totals will differ, but the relative picture is what we claim.\n")
-    add("- **Ponytail is doubly modeled, and its % is authoring-dependent.** It has no headless "
-        "CLI, so we apply its real rules to a fixed verbose baseline via the `claude` CLI and "
-        "compare two non-equivalent solutions. Worse, *we* wrote the baseline's scope creep and "
-        "*we* framed the rule prompt — and those choices set the magnitude: a "
-        "\"preserve behaviour\" prompt gave −1.6%, a \"deliver only what was requested\" prompt "
-        "gave −41.5%. We report the latter as it matches Ponytail's intended use, but treat it as "
-        "directional illustration, not a measurement on par with the deterministic tools.\n")
+    add("- **Ponytail and lazy-cat are doubly modeled, and their % is authoring-dependent.** "
+        "Neither has a headless CLI, so we apply their real rules to a fixed verbose baseline "
+        "via the `claude` CLI and compare two non-equivalent solutions. Worse, *we* wrote the "
+        "baseline's scope creep and *we* framed the rule prompt — and those choices set the "
+        "magnitude: a \"preserve behaviour\" framing gave −1.6% for Ponytail, a \"deliver only "
+        "what was requested\" framing gave −41.5%. We report the latter as it matches both "
+        "tools' intended use (and frame the two identically so their head-to-head is fair), but "
+        "treat it as directional illustration, not a measurement on par with the deterministic "
+        "tools.\n")
+    add("- **archex is measured out of its element.** Its bundles (file tree + ranked chunks + "
+        "budget accounting) are designed to replace *many* file reads in large repos. On a "
+        "~30-file app the fixed overhead dominates, so its numbers here are a small-repo lower "
+        "bound, not a general verdict.\n")
+    add("- **Pare replaces commands only.** Its scenario keeps baseline file reads (it wraps "
+        "pytest/rg/fd, not reads), so its aggregate mixes an unchanged component with its real "
+        "wins — read its per-task B cells, not the aggregate.\n")
     add("- **One small, clean codebase.** ~30 files, all tests green. This **understates rtk** "
         "(short command output) and **understates caveman** (concise answers). Bigger/noisier "
         "repos would widen their wins.\n")

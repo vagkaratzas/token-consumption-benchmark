@@ -21,6 +21,7 @@ CODEGRAPH_DIR = REPO / "taskflow" / ".codegraph"
 CAVEMAN_DIR = REPO / ".agents" / "skills" / "caveman-compress"
 FIXTURES = REPO / "benchmark" / "fixtures" / "caveman"
 PONYTAIL_DIR = REPO / "benchmark" / "fixtures" / "ponytail"
+LAZYCAT_DIR = REPO / "benchmark" / "fixtures" / "lazycat"
 
 _ANSI = re.compile(r"\x1b\[[0-9;]*[mGKHF]")
 
@@ -105,6 +106,22 @@ def codegraph_run(argv: List[str]) -> str:
     return _ANSI.sub("", out)
 
 
+# ----------------------------------------------------------------------- archex
+def archex_index() -> str:
+    """(Re)build archex's local index (BM25F + tree-sitter, no LLM/API key).
+
+    archex anchors to the git root, so the index lives at ``.archex/`` in the
+    repo root and queries run from there.
+    """
+    return run_cmd("archex index", timeout=600)
+
+
+def archex_run(argv: List[str]) -> str:
+    """Run an archex query/symbol command against the index."""
+    quoted = " ".join(_shell_quote(a) for a in argv)
+    return run_cmd(f"archex {quoted}")
+
+
 # --------------------------------------------------------------------- ponytail
 def _call_claude(prompt: str) -> str:
     """Send a prompt to the headless ``claude --print`` CLI and return stdout."""
@@ -125,11 +142,40 @@ def ponytail_minify(task_id: str, code: str, regenerate: bool = False) -> str:
     asking it to apply that philosophy, then cache the result as a committed
     fixture so the token measurement reproduces without re-invoking a model.
     """
-    PONYTAIL_DIR.mkdir(parents=True, exist_ok=True)
-    fixture = PONYTAIL_DIR / f"{task_id}.md"
+    return _minify_with_rules(
+        PONYTAIL_DIR, (PONYTAIL_DIR / "rules.md"), task_id, code, regenerate)
+
+
+def lazycat_minify(task_id: str, code: str, regenerate: bool = False) -> str:
+    """Apply lazy-cat's real 'think-twice' + 'surgical' skill rules the same way.
+
+    lazy-cat (albertobarnabo/lazy-cat) is, like ponytail, a behavioural skill
+    with no headless CLI; its two SKILL.md rule texts are vendored at
+    ``benchmark/fixtures/lazycat/`` and applied to the same fixed verbose
+    baseline via the ``claude`` CLI, cached as a committed fixture. Same
+    modeling caveats as ponytail.
+    """
+    rules = (
+        (LAZYCAT_DIR / "think-twice.md").read_text(encoding="utf-8")
+        + "\n\n" + (LAZYCAT_DIR / "surgical.md").read_text(encoding="utf-8")
+    )
+    return _minify_with_rules(LAZYCAT_DIR, rules, task_id, code, regenerate)
+
+
+def _minify_with_rules(fixture_dir: Path, rules, task_id: str, code: str,
+                       regenerate: bool) -> str:
+    """Shared modeled-minifier: rules text + verbose baseline -> claude CLI.
+
+    ``rules`` is either a Path to a rules file or the rules text itself. The
+    prompt framing is identical for every rules plugin so the comparison
+    between them is apples-to-apples.
+    """
+    fixture_dir.mkdir(parents=True, exist_ok=True)
+    fixture = fixture_dir / f"{task_id}.md"
     if fixture.exists() and not regenerate:
         return fixture.read_text(encoding="utf-8")
-    rules = (PONYTAIL_DIR / "rules.md").read_text(encoding="utf-8")
+    if isinstance(rules, Path):
+        rules = rules.read_text(encoding="utf-8")
     prompt = (
         f"{rules}\n\n---\n\n"
         "The ONLY feature requested is: add a `due_date` field to tasks so it can be set "

@@ -17,6 +17,11 @@ Each task declares, for every scenario, exactly what artifact is produced:
 * ``serena_calls``      : MCP tool calls (None -> serena gives no benefit; falls back to baseline)
 * ``graphify_argv``     : graphify CLI invocations (None -> falls back to baseline)
 * ``codegraph_argv``    : codegraph CLI invocations (None -> falls back to baseline)
+* ``archex_argv``       : archex CLI invocations (None -> falls back to baseline)
+* ``pare_calls``        : Pare MCP calls replacing ``baseline_commands`` only
+                         ({server, tool, args}; None -> falls back to baseline).
+                         Pare wraps *commands* (pytest/rg/fd), not file reads, so
+                         baseline file reads are kept as-is in its scenario.
 * ``reference_answer``  : the single canonical answer / artifact (the shared "output" component)
 * ``codegen``           : True for code-generation tasks, where the output is generated
                          code that ponytail minimises (and caveman leaves ~unchanged)
@@ -46,6 +51,8 @@ class Task:
     serena_calls: Optional[List[dict]] = None
     graphify_argv: Optional[List[List[str]]] = None
     codegraph_argv: Optional[List[List[str]]] = None
+    archex_argv: Optional[List[List[str]]] = None
+    pare_calls: Optional[List[dict]] = None
     codegen: bool = False
 
 
@@ -64,6 +71,8 @@ TASKS: List[Task] = [
         ],
         graphify_argv=[["explain", "TaskService"]],
         codegraph_argv=[["node", "TaskService"]],
+        archex_argv=[["symbol",
+                      "symbol:taskflow/services/task_service.py::TaskService#class"]],
         reference_answer=(
             "TaskService is defined in taskflow/services/task_service.py. It creates and "
             "transitions tasks and notifies assignees of changes. Its methods are:\n"
@@ -92,6 +101,13 @@ TASKS: List[Task] = [
         graphify_argv=[["query", "Where is notify called and what calls it?",
                         "--budget", "800"]],
         codegraph_argv=[["callers", "notify"]],
+        archex_argv=[["query", "Where is NotificationService.notify called from?",
+                      "--budget", "800", "--format", "markdown", "--no-refresh"]],
+        pare_calls=[
+            {"server": "search", "tool": "search",
+             "args": {"path": "$REPO/taskflow", "pattern": r"\.notify\(",
+                      "glob": "*.py"}},
+        ],
         reference_answer=(
             "NotificationService.notify (taskflow/services/notification_service.py) is "
             "called only from TaskService (taskflow/services/task_service.py), in three "
@@ -137,6 +153,9 @@ TASKS: List[Task] = [
         ],
         graphify_argv=[["path", "create_task", "Database"]],
         codegraph_argv=[["node", "create_task"]],
+        archex_argv=[["query",
+                      "How does creating a task via the API reach the database write?",
+                      "--budget", "1000", "--format", "markdown", "--no-refresh"]],
         reference_answer=(
             "Creating a task flows through four layers:\n"
             "1. API: POST /tasks -> create_task handler in taskflow/api/routes_tasks.py "
@@ -157,6 +176,10 @@ TASKS: List[Task] = [
         goal="Run the pytest suite and report pass/fail.",
         baseline_commands=[".venv/bin/python -m pytest"],
         rtk_commands=["rtk test .venv/bin/python -m pytest"],
+        pare_calls=[
+            {"server": "python", "tool": "pytest",
+             "args": {"path": "$REPO", "pythonPath": "$REPO/.venv/bin/python"}},
+        ],
         reference_answer=(
             "All 13 tests pass. Breakdown: tests/test_api.py (3), "
             "tests/test_auth_service.py (3), tests/test_repositories.py (4), "
@@ -171,6 +194,12 @@ TASKS: List[Task] = [
         goal="List all Python source files in the project.",
         baseline_commands=["find taskflow tests -type f -name '*.py'"],
         rtk_commands=["rtk find taskflow tests -type f -name '*.py'"],
+        pare_calls=[
+            {"server": "search", "tool": "find",
+             "args": {"path": "$REPO", "extension": "py",
+                      "pattern": "taskflow|tests", "fullPath": True,
+                      "compact": False}},
+        ],
         reference_answer=(
             "The project is a layered Python package. taskflow/ contains: top-level "
             "config.py, db.py, cli.py; models/ (base, user, task, project); "
@@ -188,6 +217,11 @@ TASKS: List[Task] = [
         goal="Find the deprecated old_token_hash function and all TODO/FIXME comments.",
         baseline_commands=["grep -rn --include='*.py' \"old_token_hash\\|TODO\\|FIXME\" taskflow"],
         rtk_commands=['rtk grep "old_token_hash|TODO|FIXME" taskflow -t py'],
+        pare_calls=[
+            {"server": "search", "tool": "search",
+             "args": {"path": "$REPO/taskflow",
+                      "pattern": "old_token_hash|TODO|FIXME", "glob": "*.py"}},
+        ],
         reference_answer=(
             "Deprecated API: AuthService.old_token_hash in "
             "taskflow/services/auth_service.py (legacy unsalted SHA-1; scheduled for "
@@ -244,6 +278,10 @@ TASKS: List[Task] = [
         codegraph_argv=[["explore",
                          "overall architecture how api services repositories db models "
                          "layers interact", "--max-files", "3"]],
+        archex_argv=[["query",
+                      "What is the overall architecture and how do the api, services, "
+                      "repositories, db and models layers interact?",
+                      "--budget", "1200", "--format", "markdown", "--no-refresh"]],
         reference_answer=(
             "taskflow is a small task-management application with a strict layered "
             "architecture: api/cli -> services -> repositories -> db.\n\n"
@@ -298,6 +336,10 @@ TASKS: List[Task] = [
                         "through models, services and the api?",
                         "--budget", "1000"]],
         codegraph_argv=[["impact", "create_task"]],
+        archex_argv=[["query",
+                      "Where are task fields defined and how does creating a task flow "
+                      "through models, services and the api?",
+                      "--budget", "1000", "--format", "markdown", "--no-refresh"]],
         reference_answer=(
             "To add a due_date to tasks end-to-end:\n"
             "1. Model: add `due_date: Optional[str] = None` to the Task dataclass in "
@@ -351,6 +393,10 @@ TASKS: List[Task] = [
                         "through models, services and the api?",
                         "--budget", "1000"]],
         codegraph_argv=[["impact", "create_task"]],
+        archex_argv=[["query",
+                      "Where are task fields defined and how does creating a task flow "
+                      "through models, services and the api?",
+                      "--budget", "1000", "--format", "markdown", "--no-refresh"]],
         # The "output" component for a codegen task is generated code. This is a
         # representative *verbose* implementation — the kind a default agent emits:
         # an unrequested is_overdue property, an overdue-query helper threaded
